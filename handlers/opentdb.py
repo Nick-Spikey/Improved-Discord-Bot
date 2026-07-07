@@ -7,12 +7,11 @@ def get_category_id(category_name: str):
     if category_name.lower() == "any":
         return None
 
-    for cat in TRIVIA_CATEGORIES:
-        if cat["name"].lower() == category_name.lower():
-            return cat["id"]
+    for category_id, name in TRIVIA_CATEGORIES.items():
+        if name.lower() == category_name.lower():
+            return category_id
 
     return None
-
 
 def fetch_questions(amount: int, category: str, difficulty: str):
 

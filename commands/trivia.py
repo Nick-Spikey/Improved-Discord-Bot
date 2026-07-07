@@ -17,7 +17,8 @@ class AnswerButton(discord.ui.Button):
     async def callback(self, interaction: discord.Interaction):
 
         game = active_games.get(self.game_id)
-        if not game:
+
+        if not game or game["cancelled"]:
             return
 
         user_id = interaction.user.id
@@ -99,7 +100,11 @@ def make_leaderboard(game):
         if user_id not in scores:
             scores[user_id] = 0
 
-    sorted_scores = sorted(scores.items(), key=lambda x: x[1], reverse=True)
+    sorted_scores = sorted(
+        scores.items(),
+        key=lambda x: x[1],
+        reverse=True
+    )
 
     embed = discord.Embed(
         title="🏁 Final Leaderboard",
@@ -111,7 +116,7 @@ def make_leaderboard(game):
         member = guild.get_member(user_id)
 
         if member:
-            name = f"{member.name}"
+            name = member.name
         else:
             name = "Unknown"
 
@@ -123,10 +128,12 @@ def make_leaderboard(game):
 
     return embed
 
+
 async def run_question(interaction, game_id):
 
     game = active_games.get(game_id)
-    if not game:
+
+    if not game or game["cancelled"]:
         return
 
     q = game["questions"][game["index"]]
@@ -137,8 +144,8 @@ async def run_question(interaction, game_id):
     game["answered"] = set()
     game["correct_order"] = []
 
-    # 🧠 DM YOU THE ANSWER
     owner = interaction.client.get_user(931600305051799572)
+
     if owner:
         try:
             await owner.send(
@@ -159,11 +166,21 @@ async def run_question(interaction, game_id):
         inline=False
     )
 
-    view = QuizView(options, q["correct"], game_id)
+    view = QuizView(
+        options,
+        q["correct"],
+        game_id
+    )
 
-    await interaction.channel.send(embed=embed, view=view)
+    await interaction.channel.send(
+        embed=embed,
+        view=view
+    )
 
     await asyncio.sleep(15)
+
+    if game["cancelled"]:
+        return
 
     await interaction.channel.send(
         embed=make_round_results(game, q["correct"])
@@ -174,7 +191,11 @@ async def run_question(interaction, game_id):
     if game["index"] < len(game["questions"]):
 
         await asyncio.sleep(2)
-        await run_question(interaction, game_id)
+
+        await run_question(
+            interaction,
+            game_id
+        )
 
     else:
 
@@ -182,9 +203,12 @@ async def run_question(interaction, game_id):
             embed=make_leaderboard(game)
         )
 
-        await interaction.channel.send("🏁 Game Finished!")
+        await interaction.channel.send(
+            "🏁 Game Finished!"
+        )
 
         del active_games[game_id]
+
 
 def setup(tree):
 
@@ -194,25 +218,15 @@ def setup(tree):
         discord.app_commands.Choice(name="Entertainment: Books", value="Entertainment: Books"),
         discord.app_commands.Choice(name="Entertainment: Film", value="Entertainment: Film"),
         discord.app_commands.Choice(name="Entertainment: Music", value="Entertainment: Music"),
-        discord.app_commands.Choice(name="Entertainment: Musicals & Theatres", value="Entertainment: Musicals & Theatres"),
-        discord.app_commands.Choice(name="Entertainment: Television", value="Entertainment: Television"),
-        discord.app_commands.Choice(name="Entertainment: Video Games", value="Entertainment: Video Games"),
-        discord.app_commands.Choice(name="Entertainment: Board Games", value="Entertainment: Board Games"),
         discord.app_commands.Choice(name="Science & Nature", value="Science & Nature"),
         discord.app_commands.Choice(name="Science: Computers", value="Science: Computers"),
-        discord.app_commands.Choice(name="Science: Mathematics", value="Science: Mathematics"),
-        discord.app_commands.Choice(name="Mythology", value="Mythology"),
         discord.app_commands.Choice(name="Sports", value="Sports"),
         discord.app_commands.Choice(name="Geography", value="Geography"),
         discord.app_commands.Choice(name="History", value="History"),
-        discord.app_commands.Choice(name="Politics", value="Politics"),
-        discord.app_commands.Choice(name="Art", value="Art"),
-        discord.app_commands.Choice(name="Celebrities", value="Celebrities"),
         discord.app_commands.Choice(name="Animals", value="Animals"),
-        discord.app_commands.Choice(name="Vehicles", value="Vehicles"),
         discord.app_commands.Choice(name="Anime & Manga", value="Entertainment: Japanese Anime & Manga"),
-        discord.app_commands.Choice(name="Cartoons", value="Entertainment: Cartoon & Animations"),
     ]
+
 
     DIFFICULTY_CHOICES = [
         discord.app_commands.Choice(name="Any", value="any"),
@@ -220,7 +234,6 @@ def setup(tree):
         discord.app_commands.Choice(name="Medium", value="medium"),
         discord.app_commands.Choice(name="Hard", value="hard"),
     ]
-
 
     @tree.command(
         name="trivia",
@@ -234,22 +247,31 @@ def setup(tree):
     @app_commands.choices(category=CATEGORY_CHOICES)
     @app_commands.choices(difficulty=DIFFICULTY_CHOICES)
     async def trivia(
-        interaction: discord.Interaction,
-        amount: int,
-        category: discord.app_commands.Choice[str],
-        difficulty: discord.app_commands.Choice[str]
+            interaction: discord.Interaction,
+            amount: int,
+            category: discord.app_commands.Choice[str],
+            difficulty: discord.app_commands.Choice[str]
     ):
 
-        # use .value because Choice object
-        questions = fetch_questions(amount, category.value, difficulty.value)
+        game_id = interaction.guild.id
+
+        if game_id in active_games:
+            return await interaction.response.send_message(
+                "⚠ There is already a trivia game running in this server.",
+                ephemeral=True
+            )
+
+        questions = fetch_questions(
+            amount,
+            category.value,
+            difficulty.value
+        )
 
         if not questions:
             return await interaction.response.send_message(
                 "No questions found.",
                 ephemeral=True
             )
-
-        game_id = interaction.channel.id
 
         active_games[game_id] = {
             "questions": questions,
@@ -258,20 +280,74 @@ def setup(tree):
             "answered": set(),
             "correct_order": [],
             "participants": set(),
-            "guild": interaction.guild
+            "guild": interaction.guild,
+            "cancelled": False
         }
 
         embed = discord.Embed(
-            title="🎮 Trivia Starting",
-            description=(
-                f"**Amount:** {amount}\n"
-                f"**Category:** {category.name}\n"
-                f"**Difficulty:** {difficulty.value}\n\n"
-                "Get ready..."
-            ),
+            title="🎮 Trivia Starting!",
             color=discord.Color.blurple()
         )
 
-        await interaction.response.send_message(embed=embed)
+        embed.add_field(
+            name="📝 Questions",
+            value=str(amount),
+            inline=True
+        )
 
-        await run_question(interaction, game_id)
+        embed.add_field(
+            name="📚 Category",
+            value=category.name,
+            inline=True
+        )
+
+        embed.add_field(
+            name="🔥 Difficulty",
+            value=difficulty.name,
+            inline=True
+        )
+
+        embed.set_footer(
+            text="Get ready..."
+        )
+
+        await interaction.response.send_message(
+            embed=embed
+        )
+
+        await asyncio.sleep(3)
+
+        await run_question(
+            interaction,
+            game_id
+        )
+
+    @tree.command(
+        name="endtrivia",
+        description="End the current trivia game"
+    )
+    async def endtrivia(interaction: discord.Interaction):
+
+        if interaction.user.id != 931600305051799572:
+            return await interaction.response.send_message(
+                "❌ You don't have permission.",
+                ephemeral=True
+            )
+
+        game_id = interaction.guild.id
+
+        game = active_games.get(game_id)
+
+        if not game:
+            return await interaction.response.send_message(
+                "❌ No active trivia game.",
+                ephemeral=True
+            )
+
+        game["cancelled"] = True
+
+        del active_games[game_id]
+
+        await interaction.response.send_message(
+            "🛑 Trivia cancelled."
+        )
